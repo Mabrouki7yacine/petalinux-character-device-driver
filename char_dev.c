@@ -1,87 +1,74 @@
 #include <linux/types.h>
 #include <linux/kernel.h>
-#include <linux/delay.h>
-#include <linux/ide.h>
 #include <linux/init.h>
 #include <linux/module.h>
+#include <linux/fs.h>
+#include <linux/uaccess.h>
+#include <linux/string.h>
 
 #define DEV_MAJOR 200
-#define DEV_NAME "chardev"
+#define DEV_NAME  "chardev"
 
-static char read_buf[128] = {0};
-static char write_buf[128] = {0};
+static char device_buf[128] = {0};
+static size_t device_buf_len = 0;
 
-/*
- * @description: Open device
- * @param - inode: inode passed to the driver
- * @param - filp: device file; the file structure has a member variable called private_data
- *
- * @return
- * Generally, when opening the device, private_data is made to point to the device structure.
- * : 0 success; other values failure
- */
-static int chardevbase_open(struct inode *inode, struct file *filp){
-    printk("chardevbase_open is called\n");
+static int chardevbase_open(struct inode *inode, struct file *filp)
+{
+    printk(KERN_INFO "chardevbase_open is called\n");
     return 0;
 }
 
-/*
- * @description: Read from device
- * @param - filp: device file; the file structure has a member variable called private_data
- * @param - buf: buffer to store data read from the device, which is passed by the user space program
- * @param - cnt: number of bytes to read
- * @param - offt: offset of the file pointer, which is passed by the user space program
- *
- * @return
- * : number of bytes successfully read; other values failure
- */
-static ssize_t chardevbase_read(struct file *filp, char __user *buf, size_t cnt, loff_t *offt){
-    if (cnt > sizeof(read_buf) - 1) {
-        printk("Read count exceeds buffer size\n");
-        return -EINVAL;
+static ssize_t chardevbase_read(struct file *filp, char __user *buf,
+                                size_t cnt, loff_t *offt)
+{
+    size_t bytes_to_read;
+
+    if (*offt >= device_buf_len) {
+        return 0;
     }
-    memset(read_buf, 0, sizeof(read_buf));
-    memcpy(read_buf, write_buf, cnt);
-    read_buf[cnt] = '\0';
-    if (copy_to_user(buf, read_buf, cnt) == 0) {
-        printk("copy_to_user is successful\n");
-    } else  {
-        printk("copy_to_user failed\n");
+
+    bytes_to_read = min(cnt, device_buf_len - (size_t)*offt);
+
+    if (copy_to_user(buf, device_buf + *offt, bytes_to_read)) {
+        printk(KERN_ERR "copy_to_user failed\n");
         return -EFAULT;
     }
-    printk("chardevbase_read is called\n");
-    return 0;
+
+    *offt += bytes_to_read;
+
+    printk(KERN_INFO "copy_to_user is successful\n");
+    printk(KERN_INFO "chardevbase_read is called\n");
+
+    return bytes_to_read;
 }
 
-/*
- * @description: Write data to device
- * @param - filp: device file; the file structure has a member variable called private_data
- * @param - buf: buffer storing data to be written to the device, which is passed by the user space program
- * @param - cnt: number of bytes to write
- * @param - offt: offset of the file pointer, which is passed by the user space program
- *
- * @return
- * : number of bytes successfully written; other values failure
- */
-static ssize_t chardevbase_write(struct file *filp, const char __user *buf, size_t cnt, loff_t *offt){
-    if (cnt > sizeof(write_buf) - 1) {
-        printk("Write count exceeds buffer size\n");
-        return -EINVAL;
-    }
-    memset(write_buf, 0, sizeof(write_buf));
-    if (copy_from_user(write_buf, buf, cnt) == 0) {
-        printk("copy_from_user is successful\n");
-    } else  {
-        printk("copy_from_user failed\n");
+static ssize_t chardevbase_write(struct file *filp, const char __user *buf,
+                                 size_t cnt, loff_t *offt)
+{
+    size_t bytes_to_write;
+
+    bytes_to_write = min(cnt, sizeof(device_buf) - 1);
+
+    memset(device_buf, 0, sizeof(device_buf));
+
+    if (copy_from_user(device_buf, buf, bytes_to_write)) {
+        printk(KERN_ERR "copy_from_user failed\n");
         return -EFAULT;
     }
-    printk("chardevbase_write is called\n");
-    printk("received data: %s\n", write_buf);
-    return 0;
+
+    device_buf[bytes_to_write] = '\0';
+    device_buf_len = bytes_to_write;
+
+    printk(KERN_INFO "copy_from_user is successful\n");
+    printk(KERN_INFO "chardevbase_write is called\n");
+    printk(KERN_INFO "received data: %s\n", device_buf);
+
+    return bytes_to_write;
 }
 
-static int chardevbase_release(struct inode *inode, struct file *filp){
-    printk("chardevbase_release is called\n");
+static int chardevbase_release(struct inode *inode, struct file *filp)
+{
+    printk(KERN_INFO "chardevbase_release is called\n");
     return 0;
 }
 
@@ -93,19 +80,24 @@ static struct file_operations test_fops = {
     .release = chardevbase_release,
 };
 
-static __init int chardevbase_init(void)
+static int __init chardevbase_init(void)
 {
-    int ret = register_chrdev(DEV_MAJOR, DEV_NAME, &test_fops);
+    int ret;
+
+    ret = register_chrdev(DEV_MAJOR, DEV_NAME, &test_fops);
     if (ret < 0) {
-        printk("Failed to register character device\n");
+        printk(KERN_ERR "Failed to register character device\n");
         return ret;
     }
+
+    printk(KERN_INFO "chardevbase driver registered\n");
     return 0;
 }
 
-static __exit void chardevbase_exit(void)
+static void __exit chardevbase_exit(void)
 {
-    unregister_chrdev(DEV_MAJOR, DEV_NAME); 
+    unregister_chrdev(DEV_MAJOR, DEV_NAME);
+    printk(KERN_INFO "chardevbase driver unregistered\n");
 }
 
 module_init(chardevbase_init);
